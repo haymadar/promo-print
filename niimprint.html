@@ -47,11 +47,11 @@ small{color:var(--mute)}
     <div id="list"><small>עדיין אין מדבקות. בלוח לוחצים "הדפסה ב-Niimbot" וחוזרים לכאן.</small></div>
     <div class="row"><button id="bprint" class="pri" type="button" disabled>הדפס</button></div>
     <div class="set">
-      <label>איכות התמונה<select id="mode"><option value="auto">אוטומטי – הכי טוב למדפסת</option><option value="gray">16 גווני אפור</option><option value="soft">נקודות עדינות</option><option value="sharp">נקודות חדות</option></select></label>
+      <label>איכות התמונה<select id="mode"><option value="auto">אוטומטי – הכי טוב למדפסת</option><option value="gray" selected>16 גווני אפור</option><option value="soft">נקודות עדינות</option><option value="sharp">נקודות חדות</option></select></label>
       <label>כהות הדפסה<select id="dens"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
       <label>בהירות התמונה<input id="bri" type="range" min="-60" max="60" value="0"></label>
       <label>ניגודיות<input id="con" type="range" min="-40" max="60" value="0"></label>
-      <label class="ck"><input id="real" type="checkbox"> להציג כמו בהדפסה</label>
+      <label class="ck"><input id="real" type="checkbox" checked> להציג כמו בהדפסה</label>
       <label class="ck"><input id="rot" type="checkbox"> סובב 180°</label>
     </div>
     <div id="out"></div>
@@ -84,8 +84,8 @@ const L = niimbluelib;
   else if (!window.isSecureContext) msgs.push('הדף נפתח בצורה שלא מאפשרת בלוטות׳ (' + location.protocol + '). פתח אותו מחדש דרך שורת הכתובת של Chrome.');
   $('env').innerHTML = msgs.map(m => `<div class="err">${m}</div>`).join('');
 })();
-try { const s = JSON.parse(localStorage.getItem('niimPrint') || '{}'); for (const k of ['dens', 'mode', 'bri', 'con']) if (s[k] != null) $(k).value = s[k]; $('rot').checked = !!s.rot; $('real').checked = !!s.real; } catch (e) {}
-const keep = () => { try { localStorage.setItem('niimPrint', JSON.stringify({ dens: $('dens').value, mode: $('mode').value, bri: $('bri').value, con: $('con').value, rot: $('rot').checked, real: $('real').checked })); } catch (e) {} };
+try { const s = JSON.parse(localStorage.getItem('niimPrint') || '{}'); if (s.v !== 2) { delete s.mode; delete s.real; } /* v2: grey + as-printed became the defaults */ for (const k of ['dens', 'mode', 'bri', 'con']) if (s[k] != null) $(k).value = s[k]; $('rot').checked = !!s.rot; if (s.real != null) $('real').checked = !!s.real; } catch (e) {}
+const keep = () => { try { localStorage.setItem('niimPrint', JSON.stringify({ v: 2, dens: $('dens').value, mode: $('mode').value, bri: $('bri').value, con: $('con').value, rot: $('rot').checked, real: $('real').checked })); } catch (e) {} };
 for (const k of ['dens', 'rot']) $(k).addEventListener('change', keep);
 let pvT; for (const k of ['mode', 'bri', 'con', 'real']) $(k).addEventListener('input', () => { keep(); clearTimeout(pvT); pvT = setTimeout(preview, 120); });
 
@@ -123,7 +123,7 @@ async function decode(text) {
   return out;
 }
 /* ---- picture quality ---- */
-const DPMM = 25.4, model = () => client ? client.getModelMetadata() : null, dpi = () => (model() || {}).dpi || 203;
+const DPMM = 25.4, model = () => client ? client.getModelMetadata() : null, dpi = () => (model() || {}).dpi || ($('mode').value === 'gray' ? 300 : 203);
 const taskName = () => client ? client.getPrintTaskType() || 'B21_V1' : 'B21_V1';
 const canGray = () => (L.printTasksCapabilities[taskName()] || []).includes(L.PrintTaskCapability.SupportGrayscale);
 function modeNow() { const m = $('mode').value; if (m === 'auto') return canGray() ? 'gray' : 'soft'; return m === 'gray' && client && !canGray() ? 'soft' : m; }
