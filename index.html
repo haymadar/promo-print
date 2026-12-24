@@ -42,11 +42,12 @@ small{color:var(--mute)}
     </details>
   </div>
   <div class="box">
-    <div id="list"><small>עדיין אין מדבקות. בעורך לוחצים "העתק להדפסה", חוזרים לכאן ולוחצים "הדבק".</small></div>
+    <div id="list"><small>עדיין אין מדבקות. בלוח לוחצים "הדפסה ב-Niimbot" וחוזרים לכאן.</small></div>
     <div class="row"><button id="bprint" class="pri" type="button" disabled>הדפס</button></div>
     <div class="row">
       <label>כהות <select id="dens"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
       <label><input id="rot" type="checkbox"> סובב 180°</label>
+      <label><input id="auto" type="checkbox" checked> להדפיס לבד כשמגיעה מדבקה חדשה</label>
     </div>
     <div id="out"></div>
   </div>
@@ -117,21 +118,30 @@ function show() {
     del.addEventListener('click', () => { labels.splice(i, 1); show(); });
     r.append(s, inp, del); w.append(l.c, r); $('list').append(w);
   });
-  if (!labels.length) $('list').innerHTML = '<small>עדיין אין מדבקות. בעורך לוחצים "העתק להדפסה", חוזרים לכאן ולוחצים "הדבק".</small>';
+  if (!labels.length) $('list').innerHTML = '<small>עדיין אין מדבקות. בלוח לוחצים "הדפסה ב-Niimbot" וחוזרים לכאן.</small>';
   $('bprint').disabled = !labels.length;
   $('bprint').textContent = labels.length > 1 ? `הדפס ${labels.length} מדבקות` : 'הדפס';
 }
-async function load(text) {
-  try { labels = await decode(text); show(); $('out').textContent = ''; }
+let lastText = '', busy = false;
+async function load(text, isNew) {
+  const fresh = text.trim() !== lastText;
+  try { labels = await decode(text); lastText = text.trim(); show(); $('out').textContent = client ? '' : 'המדבקה כאן. לחצו "הדפס" ובחרו את המדפסת.'; if (isNew && fresh && client && $('auto').checked) $('bprint').click(); }
   catch (e) { $('out').innerHTML = ''; const d = document.createElement('div'); d.className = 'err'; d.textContent = e.message || String(e); $('out').append(d); }
 }
 $('bpaste').addEventListener('click', async () => {
-  try { const t = await navigator.clipboard.readText(); await load(t); }
+  try { const t = await navigator.clipboard.readText(); await load(t, true); }
   catch (e) { $('out').textContent = 'אין גישה ללוח — פתח "הדבקה ידנית" והדבק בתיבה.'; document.querySelector('details').open = true; }
 });
 /* labels arriving in the address (#PROMOLBL1:...) from the editor's print button */
-function fromHash() { const t = decodeURIComponent(location.hash.slice(1)); if (t.startsWith('PROMOLBL1:')) load(t); }
+function fromHash() { const t = decodeURIComponent(location.hash.slice(1)); if (t.startsWith('PROMOLBL1:')) load(t, true); }
 addEventListener('hashchange', fromHash); fromHash();
+/* coming back to this tab: pick up the label the board has just copied */
+async function pick() {
+  if (busy || document.hidden || !document.hasFocus()) return;
+  try { const t = await navigator.clipboard.readText(); if (t.includes('PROMOLBL1:') && t.trim() !== lastText) await load(t, true); } catch (e) {}
+}
+addEventListener('focus', () => setTimeout(pick, 150));
+document.addEventListener('visibilitychange', () => setTimeout(pick, 250));
 $('ta').addEventListener('input', () => { if ($('ta').value.includes('PROMOLBL1:')) load($('ta').value); });
 $('file').addEventListener('change', async () => {
   const f = $('file').files[0]; if (!f) return;
@@ -172,12 +182,14 @@ async function printOne(c, n) {
 }
 $('bconn').addEventListener('click', async () => { try { await connect(); } catch (e) { setSt('לא התחבר: ' + (e.message || e)); } });
 $('bprint').addEventListener('click', async () => {
+  if (busy) return; busy = true;
   $('bprint').disabled = true;
   try {
     if (!client) await connect();
     for (let i = 0; i < labels.length; i++) { $('out').textContent = `מדפיס ${i + 1} מתוך ${labels.length}…`; await printOne(labels[i].c, labels[i].n); }
     $('out').textContent = 'ההדפסה הסתיימה';
   } catch (e) { $('out').textContent = /cancel|chosen/i.test(e.message || '') ? 'לא נבחרה מדפסת' : 'ההדפסה נכשלה: ' + (e.message || e); }
+  busy = false;
   $('bprint').disabled = !labels.length;
 });
 }
