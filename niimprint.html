@@ -23,7 +23,9 @@ select,input{font:inherit;min-height:44px;border:1px solid var(--line);border-ra
 .err{color:#c0392b}
 #list{display:grid;gap:10px}
 .lb{display:grid;gap:6px}
-.lb canvas{width:100%;height:auto;background:#fff;border-radius:6px;box-shadow:0 2px 10px rgba(0,0,0,.15);image-rendering:pixelated}
+.lb canvas{width:100%;height:auto;background:#fff;border-radius:6px;box-shadow:0 2px 10px rgba(0,0,0,.15)}
+.set{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.set label{display:grid;gap:4px;font-size:14px}.set .w{grid-column:1/-1}.set input[type=range]{padding:0;width:100%}
+.set label.ck{display:flex;gap:8px;align-items:center}.ck input{min-height:0;width:22px;height:22px}
 .lb .row span{flex:1}
 small{color:var(--mute)}
 </style>
@@ -44,10 +46,14 @@ small{color:var(--mute)}
   <div class="box">
     <div id="list"><small>עדיין אין מדבקות. בלוח לוחצים "הדפסה ב-Niimbot" וחוזרים לכאן.</small></div>
     <div class="row"><button id="bprint" class="pri" type="button" disabled>הדפס</button></div>
-    <div class="row">
-      <label>כהות <select id="dens"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
-      <label><input id="rot" type="checkbox"> סובב 180°</label>
-      <label><input id="auto" type="checkbox" checked> להדפיס לבד כשמגיעה מדבקה חדשה</label>
+    <div class="set">
+      <label>איכות התמונה<select id="mode"><option value="auto">אוטומטי – הכי טוב למדפסת</option><option value="gray">16 גווני אפור</option><option value="soft">נקודות עדינות</option><option value="sharp">נקודות חדות</option></select></label>
+      <label>כהות הדפסה<select id="dens"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
+      <label>בהירות התמונה<input id="bri" type="range" min="-60" max="60" value="0"></label>
+      <label>ניגודיות<input id="con" type="range" min="-40" max="60" value="0"></label>
+      <label class="ck"><input id="real" type="checkbox"> להציג כמו בהדפסה</label>
+      <label class="ck"><input id="rot" type="checkbox"> סובב 180°</label>
+      <label class="ck w"><input id="auto" type="checkbox" checked> להדפיס לבד כשמגיעה מדבקה חדשה</label>
     </div>
     <div id="out"></div>
   </div>
@@ -79,9 +85,10 @@ const L = niimbluelib;
   else if (!window.isSecureContext) msgs.push('הדף נפתח בצורה שלא מאפשרת בלוטות׳ (' + location.protocol + '). פתח אותו מחדש דרך שורת הכתובת של Chrome.');
   $('env').innerHTML = msgs.map(m => `<div class="err">${m}</div>`).join('');
 })();
-try { const s = JSON.parse(localStorage.getItem('niimPrint') || '{}'); if (s.dens) $('dens').value = s.dens; $('rot').checked = !!s.rot; } catch (e) {}
-const keep = () => { try { localStorage.setItem('niimPrint', JSON.stringify({ dens: $('dens').value, rot: $('rot').checked })); } catch (e) {} };
-$('dens').addEventListener('change', keep); $('rot').addEventListener('change', keep);
+try { const s = JSON.parse(localStorage.getItem('niimPrint') || '{}'); for (const k of ['dens', 'mode', 'bri', 'con']) if (s[k] != null) $(k).value = s[k]; $('rot').checked = !!s.rot; $('real').checked = !!s.real; if (s.auto === false) $('auto').checked = false; } catch (e) {}
+const keep = () => { try { localStorage.setItem('niimPrint', JSON.stringify({ dens: $('dens').value, mode: $('mode').value, bri: $('bri').value, con: $('con').value, rot: $('rot').checked, real: $('real').checked, auto: $('auto').checked })); } catch (e) {} };
+for (const k of ['dens', 'rot', 'auto']) $(k).addEventListener('change', keep);
+let pvT; for (const k of ['mode', 'bri', 'con', 'real']) $(k).addEventListener('input', () => { keep(); clearTimeout(pvT); pvT = setTimeout(preview, 120); });
 
 /* ---- decode "PROMOLBL1:" payload ---- */
 async function inflate(b64) {
@@ -90,7 +97,17 @@ async function inflate(b64) {
   return new Uint8Array(await new Response(s).arrayBuffer());
 }
 async function decode(text) {
-  const t = text.trim(), i = t.indexOf('PROMOLBL1:');
+  const t = text.trim(), i2 = t.indexOf('PROMOLBL2:'), i = t.indexOf('PROMOLBL1:');
+  if (i2 >= 0) {
+    /* v2: sharp greyscale picture of the label, drawn here at the exact resolution of the connected printer */
+    const js = JSON.parse(new TextDecoder().decode(await inflate(t.slice(i2 + 10).split(/\s/)[0]))), out = [];
+    for (const l of js.labels) {
+      const bin = Uint8Array.from(atob(l.img), c => c.charCodeAt(0)), im = await createImageBitmap(new Blob([bin], { type: l.type === 'image/webp' ? 'image/webp' : 'image/jpeg' }));
+      const src = document.createElement('canvas'); src.width = im.width; src.height = im.height; src.getContext('2d').drawImage(im, 0, 0);
+      out.push({ name: String(l.name || 'מדבקה'), n: l.n || 1, src, ph: Array.isArray(l.ph) && l.ph.length === 4 ? l.ph.map(Number) : null, c: document.createElement('canvas') });
+    }
+    return out;
+  }
   if (i < 0) throw new Error('הטקסט שהודבק אינו מדבקה מהעורך');
   const js = JSON.parse(new TextDecoder().decode(await inflate(t.slice(i + 10).split(/\s/)[0])));
   const out = [];
@@ -106,6 +123,34 @@ async function decode(text) {
   }
   return out;
 }
+/* ---- picture quality ---- */
+const DPMM = 25.4, model = () => client ? client.getModelMetadata() : null, dpi = () => (model() || {}).dpi || 203;
+const taskName = () => client ? client.getPrintTaskType() || 'B21_V1' : 'B21_V1';
+const canGray = () => (L.printTasksCapabilities[taskName()] || []).includes(L.PrintTaskCapability.SupportGrayscale);
+function modeNow() { const m = $('mode').value; if (m === 'auto') return canGray() ? 'gray' : 'soft'; return m === 'gray' && client && !canGray() ? 'soft' : m; }
+/* label in the printer's own dots. mode gray: 16 levels; soft/sharp: black dots only */
+function renderAt(l, d, mode) {
+  const W = Math.round(80 / DPMM * d / 8) * 8, H = Math.round(48 / DPMM * d / 8) * 8, c = document.createElement('canvas'); c.width = W; c.height = H;
+  let src = l.src; while (src.width > W * 2.2) { const q = document.createElement('canvas'); q.width = src.width >> 1; q.height = src.height >> 1; const y = q.getContext('2d'); y.imageSmoothingQuality = 'high'; y.drawImage(src, 0, 0, q.width, q.height); src = q; }
+  const x = c.getContext('2d', { willReadFrequently: true }); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, W, H);
+  const D = x.getImageData(0, 0, W, H), p = D.data, n = W * H, g = new Float32Array(n); for (let i = 0; i < n; i++) g[i] = p[i * 4] * .299 + p[i * 4 + 1] * .587 + p[i * 4 + 2] * .114;
+  const o = Float32Array.from(g), bri = +$('bri').value, con = 1 + $('con').value / 100, [a, b, w, h] = l.ph ? [Math.floor(l.ph[0] * W), Math.floor(l.ph[1] * H), Math.ceil(l.ph[2] * W), Math.ceil(l.ph[3] * H)] : [0, 0, 0, 0], X1 = Math.min(W, a + w), Y1 = Math.min(H, b + h);
+  const gam = mode === 'gray' ? .92 : .74, am = mode === 'gray' ? .7 : mode === 'soft' ? .9 : 1.7;
+  for (let y = b; y < Y1; y++) for (let q = a; q < X1; q++) { const i = y * W + q; let m = 0, z = 0; for (let e = -1; e < 2; e++) for (let f = -1; f < 2; f++) { const Y = y + e, Q = q + f; if (Y >= b && Q >= a && Y < Y1 && Q < X1) { m += g[Y * W + Q]; z++; } }
+    let v = g[i]; if (v > 249 && m / z > 247) { o[i] = 255; continue; } v += (v - m / z) * am; v = 255 * Math.pow(Math.min(1, Math.max(0, v / 255)), gam); o[i] = Math.min(255, Math.max(0, (v - 128) * con + 128 + bri)); }
+  const inPh = (q, y) => q >= a && q < X1 && y >= b && y < Y1;
+  if (mode === 'gray') { for (let i = 0; i < n; i++) { const q = i % W, y = i / W | 0; let v = o[i]; if (!inPh(q, y)) v = Math.min(255, Math.max(0, (v - 128) * 1.5 + 128)); o[i] = Math.round(v / 17) * 17; } }
+  else {
+    for (let i = 0; i < n; i++) if (!inPh(i % W, i / W | 0)) o[i] = o[i] < 140 ? 0 : 255;
+    /* soft: Stucki, the error is spread over 12 neighbours, so greys look even; sharp: Floyd–Steinberg */
+    const K = mode === 'soft' ? [[1, 0, 8], [2, 0, 4], [-2, 1, 2], [-1, 1, 4], [0, 1, 8], [1, 1, 4], [2, 1, 2], [-2, 2, 1], [-1, 2, 2], [0, 2, 4], [1, 2, 2], [2, 2, 1]].map(k => [k[0], k[1], k[2] / 42]) : [[1, 0, 7 / 16], [-1, 1, 3 / 16], [0, 1, 5 / 16], [1, 1, 1 / 16]];
+    for (let y = b; y < Y1; y++) { const s = (y - b) & 1 ? -1 : 1; for (let t = 0; t < X1 - a; t++) { const q = s > 0 ? a + t : X1 - 1 - t, i = y * W + q, v = o[i] < 128 ? 0 : 255, e = o[i] - v; o[i] = v; if (e) for (const [dx, dy, k] of K) { const Q = q + dx * s, Y = y + dy; if (Q >= a && Q < X1 && Y < Y1) o[Y * W + Q] += e * k; } } }
+  }
+  for (let i = 0; i < n; i++) { p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = o[i]; p[i * 4 + 3] = 255; } x.putImageData(D, 0, 0); return c;
+}
+function preview() {
+  for (const l of labels) if (l.src) { const s = $('real').checked ? renderAt(l, dpi(), modeNow()) : renderAt(l, 600, 'gray'); l.c.width = s.width; l.c.height = s.height; l.c.getContext('2d').drawImage(s, 0, 0); l.c.style.imageRendering = $('real').checked ? 'pixelated' : 'auto'; }
+}
 function show() {
   $('list').innerHTML = '';
   labels.forEach((l, i) => {
@@ -119,6 +164,7 @@ function show() {
     r.append(s, inp, del); w.append(l.c, r); $('list').append(w);
   });
   if (!labels.length) $('list').innerHTML = '<small>עדיין אין מדבקות. בלוח לוחצים "הדפסה ב-Niimbot" וחוזרים לכאן.</small>';
+  preview();
   $('bprint').disabled = !labels.length;
   $('bprint').textContent = labels.length > 1 ? `הדפס ${labels.length} מדבקות` : 'הדפס';
 }
@@ -133,16 +179,16 @@ $('bpaste').addEventListener('click', async () => {
   catch (e) { $('out').textContent = 'אין גישה ללוח — פתח "הדבקה ידנית" והדבק בתיבה.'; document.querySelector('details').open = true; }
 });
 /* labels arriving in the address (#PROMOLBL1:...) from the editor's print button */
-function fromHash() { const t = decodeURIComponent(location.hash.slice(1)); if (t.startsWith('PROMOLBL1:')) load(t, true); }
+function fromHash() { const t = decodeURIComponent(location.hash.slice(1)); if (/^PROMOLBL[12]:/.test(t)) load(t, true); }
 addEventListener('hashchange', fromHash); fromHash();
 /* coming back to this tab: pick up the label the board has just copied */
 async function pick() {
   if (busy || document.hidden || !document.hasFocus()) return;
-  try { const t = await navigator.clipboard.readText(); if (t.includes('PROMOLBL1:') && t.trim() !== lastText) await load(t, true); } catch (e) {}
+  try { const t = await navigator.clipboard.readText(); if (/PROMOLBL[12]:/.test(t) && t.trim() !== lastText) await load(t, true); } catch (e) {}
 }
 addEventListener('focus', () => setTimeout(pick, 150));
 document.addEventListener('visibilitychange', () => setTimeout(pick, 250));
-$('ta').addEventListener('input', () => { if ($('ta').value.includes('PROMOLBL1:')) load($('ta').value); });
+$('ta').addEventListener('input', () => { if (/PROMOLBL[12]:/.test($('ta').value)) load($('ta').value); });
 $('file').addEventListener('change', async () => {
   const f = $('file').files[0]; if (!f) return;
   const im = await createImageBitmap(f), c = document.createElement('canvas');
@@ -163,20 +209,20 @@ async function connect() {
   const c = new L.NiimbotBluetoothClient();
   c.on && c.on('disconnect', () => { client = null; setSt('מדפסת לא מחוברת'); });
   await c.connect(); client = c;
-  const m = c.getModelMetadata(); setSt('מחובר: ' + (m ? m.model : 'Niimbot'), true);
+  const m = c.getModelMetadata(); setSt(`מחובר: ${m ? m.model.replace('_', ' ') : 'Niimbot'} · ${dpi()} dpi · ${canGray() ? '16 גווני אפור' : 'שחור-לבן, אפור בנקודות'}`, true); preview();
 }
-function prep(c) {
-  const m = client.getModelMetadata(), head = m && m.printheadPixels || 384;
-  let src = c;
-  if ($('rot').checked) { const r = document.createElement('canvas'); r.width = c.width; r.height = c.height; const x = r.getContext('2d'); x.translate(c.width, c.height); x.rotate(Math.PI); x.drawImage(c, 0, 0); src = r; }
-  // label is designed landscape (80 mm across, 50 mm down); the 50 mm side goes across the printhead
+function prep(l) {
+  const m = model(), head = m && m.printheadPixels || 384, mode = l.src ? modeNow() : 'sharp';
+  let src = l.src ? renderAt(l, dpi(), mode) : l.c;
+  if ($('rot').checked) { const r = document.createElement('canvas'); r.width = src.width; r.height = src.height; const x = r.getContext('2d'); x.translate(src.width, src.height); x.rotate(Math.PI); x.drawImage(src, 0, 0); src = r; }
+  // label is landscape (80 mm across, 50 mm down); the 50 mm side goes across the printhead
   if (src.height > head) { const r = document.createElement('canvas'); const k = head / src.height; r.width = Math.round(src.width * k); r.height = head; r.getContext('2d').drawImage(src, 0, 0, r.width, r.height); src = r; }
-  const dir = m && m.printDirection === 'left' ? 'top' : 'left';
-  return L.ImageEncoder.encodeCanvas(src, 0, dir);
+  const color = mode === 'gray' ? 3 : 0, dir = m && m.printDirection === 'left' ? 'top' : 'left';
+  return { color, enc: L.ImageEncoder.encodeCanvas(src, color, dir) };
 }
-async function printOne(c, n) {
-  const enc = prep(c);
-  const task = (client.abstraction || client.protocol).newPrintTask(client.getPrintTaskType() || 'B21_V1', { totalPages: n, density: +$('dens').value, labelType: 1, statusPollIntervalMs: 100, statusTimeoutMs: 8000 });
+async function printOne(l, n) {
+  const { color, enc } = prep(l);
+  const task = (client.abstraction || client.protocol).newPrintTask(taskName(), { totalPages: n, density: +$('dens').value, labelType: 1, pageColor: color, statusPollIntervalMs: 100, statusTimeoutMs: color ? 20000 : 8000, pageTimeoutMs: color ? 60000 : 15000 });
   try { await task.printInit(); await task.printPage(enc, n); await task.waitForFinished(); }
   finally { try { await task.printEnd(); } catch (e) {} }
 }
@@ -186,7 +232,7 @@ $('bprint').addEventListener('click', async () => {
   $('bprint').disabled = true;
   try {
     if (!client) await connect();
-    for (let i = 0; i < labels.length; i++) { $('out').textContent = `מדפיס ${i + 1} מתוך ${labels.length}…`; await printOne(labels[i].c, labels[i].n); }
+    for (let i = 0; i < labels.length; i++) { $('out').textContent = `מדפיס ${i + 1} מתוך ${labels.length}…`; await printOne(labels[i], labels[i].n); }
     $('out').textContent = 'ההדפסה הסתיימה';
   } catch (e) { $('out').textContent = /cancel|chosen/i.test(e.message || '') ? 'לא נבחרה מדפסת' : 'ההדפסה נכשלה: ' + (e.message || e); }
   busy = false;
