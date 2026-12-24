@@ -53,7 +53,6 @@ small{color:var(--mute)}
       <label>ניגודיות<input id="con" type="range" min="-40" max="60" value="0"></label>
       <label class="ck"><input id="real" type="checkbox"> להציג כמו בהדפסה</label>
       <label class="ck"><input id="rot" type="checkbox"> סובב 180°</label>
-      <label class="ck w"><input id="auto" type="checkbox" checked> להדפיס לבד כשמגיעה מדבקה חדשה</label>
     </div>
     <div id="out"></div>
   </div>
@@ -85,9 +84,9 @@ const L = niimbluelib;
   else if (!window.isSecureContext) msgs.push('הדף נפתח בצורה שלא מאפשרת בלוטות׳ (' + location.protocol + '). פתח אותו מחדש דרך שורת הכתובת של Chrome.');
   $('env').innerHTML = msgs.map(m => `<div class="err">${m}</div>`).join('');
 })();
-try { const s = JSON.parse(localStorage.getItem('niimPrint') || '{}'); for (const k of ['dens', 'mode', 'bri', 'con']) if (s[k] != null) $(k).value = s[k]; $('rot').checked = !!s.rot; $('real').checked = !!s.real; if (s.auto === false) $('auto').checked = false; } catch (e) {}
-const keep = () => { try { localStorage.setItem('niimPrint', JSON.stringify({ dens: $('dens').value, mode: $('mode').value, bri: $('bri').value, con: $('con').value, rot: $('rot').checked, real: $('real').checked, auto: $('auto').checked })); } catch (e) {} };
-for (const k of ['dens', 'rot', 'auto']) $(k).addEventListener('change', keep);
+try { const s = JSON.parse(localStorage.getItem('niimPrint') || '{}'); for (const k of ['dens', 'mode', 'bri', 'con']) if (s[k] != null) $(k).value = s[k]; $('rot').checked = !!s.rot; $('real').checked = !!s.real; } catch (e) {}
+const keep = () => { try { localStorage.setItem('niimPrint', JSON.stringify({ dens: $('dens').value, mode: $('mode').value, bri: $('bri').value, con: $('con').value, rot: $('rot').checked, real: $('real').checked })); } catch (e) {} };
+for (const k of ['dens', 'rot']) $(k).addEventListener('change', keep);
 let pvT; for (const k of ['mode', 'bri', 'con', 'real']) $(k).addEventListener('input', () => { keep(); clearTimeout(pvT); pvT = setTimeout(preview, 120); });
 
 /* ---- decode "PROMOLBL1:" payload ---- */
@@ -171,7 +170,7 @@ function show() {
 let lastText = '', busy = false;
 async function load(text, isNew) {
   const fresh = text.trim() !== lastText;
-  try { labels = await decode(text); lastText = text.trim(); show(); $('out').textContent = client ? '' : 'המדבקה כאן. לחצו "הדפס" ובחרו את המדפסת.'; if (isNew && fresh && client && $('auto').checked) $('bprint').click(); }
+  try { labels = await decode(text); lastText = text.trim(); show(); $('out').textContent = client ? '' : 'המדבקה כאן. לחצו "הדפס" ובחרו את המדפסת.'; if (labels.length) try { localStorage.setItem('niimLast', JSON.stringify({ at: Date.now(), t: lastText })); } catch (e) {} }
   catch (e) { $('out').innerHTML = ''; const d = document.createElement('div'); d.className = 'err'; d.textContent = e.message || String(e); $('out').append(d); }
 }
 $('bpaste').addEventListener('click', async () => {
@@ -181,12 +180,16 @@ $('bpaste').addEventListener('click', async () => {
 /* labels arriving in the address (#PROMOLBL1:...) from the editor's print button */
 function fromHash() { const t = decodeURIComponent(location.hash.slice(1)); if (/^PROMOLBL[12]:/.test(t)) load(t, true); }
 addEventListener('hashchange', fromHash); fromHash();
+/* opened without a label in the link: bring back the last one from the past 12 hours */
+if (!/^PROMOLBL/.test(location.hash.slice(1))) try { const o = JSON.parse(localStorage.getItem('niimLast') || 'null'); if (o && Date.now() - o.at < 432e5) load(o.t, false); } catch (e) {}
+const stamp = t => +(t.trim().split(/\s+/)[1] || 0);
 /* coming back to this tab: pick up the label the board has just copied */
 async function pick() {
   if (busy || document.hidden || !document.hasFocus()) return;
-  try { const t = await navigator.clipboard.readText(); if (/PROMOLBL[12]:/.test(t) && t.trim() !== lastText) await load(t, true); } catch (e) {}
+  try { const t = await navigator.clipboard.readText(); if (/PROMOLBL[12]:/.test(t) && t.trim() !== lastText && !(stamp(t) && stamp(t) < stamp(lastText)) && !(!stamp(t) && stamp(lastText))) await load(t, true); } catch (e) {}
 }
 addEventListener('focus', () => setTimeout(pick, 150));
+setTimeout(pick, 600);
 document.addEventListener('visibilitychange', () => setTimeout(pick, 250));
 $('ta').addEventListener('input', () => { if (/PROMOLBL[12]:/.test($('ta').value)) load($('ta').value); });
 $('file').addEventListener('change', async () => {
