@@ -47,13 +47,19 @@ small{color:var(--mute)}
     <div id="list"><small>עדיין אין מדבקות. בלוח לוחצים "הדפסה ב-Niimbot" וחוזרים לכאן.</small></div>
     <div class="row"><button id="bprint" class="pri" type="button" disabled>הדפס</button></div>
     <div class="set">
-      <label>איכות התמונה<select id="mode"><option value="auto">אוטומטי – הכי טוב למדפסת</option><option value="gray" selected>16 גווני אפור</option><option value="soft">נקודות עדינות</option><option value="sharp">נקודות חדות</option></select></label>
+      <label>איכות התמונה<select id="mode"><option value="auto" selected>אוטומטי – הכי טוב למדפסת</option><option value="gray">16 גווני אפור</option><option value="soft">נקודות עדינות</option><option value="sharp">נקודות חדות</option></select></label>
       <label>כהות הדפסה<select id="dens"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
+      <label class="w">גוון התמונה<select id="tone"><option value="0.75">בהיר</option><option value="1" selected>רגיל</option><option value="1.35">כהה</option></select></label>
       <label>בהירות התמונה<input id="bri" type="range" min="-60" max="60" value="0"></label>
       <label>ניגודיות<input id="con" type="range" min="-40" max="60" value="0"></label>
       <label class="ck"><input id="real" type="checkbox" checked> להציג כמו בהדפסה</label>
       <label class="ck"><input id="rot" type="checkbox"> סובב 180°</label>
     </div>
+    <details id="cmp" hidden><summary>כיול: מדבקת השוואה</summary>
+      <p><small>מדפיסים מדבקה אחת עם אותה תמונה ב-4 הגדרות, ולוחצים על המספר שיצא הכי טוב. הבחירה נשמרת במכשיר הזה.</small></p>
+      <div class="row"><button id="bcmp" type="button">הדפס מדבקת השוואה</button></div>
+      <div class="row" id="pickn"><button type="button">1</button><button type="button">2</button><button type="button">3</button><button type="button">4</button></div>
+    </details>
     <div id="out"></div>
   </div>
 </main>
@@ -84,10 +90,10 @@ const L = niimbluelib;
   else if (!window.isSecureContext) msgs.push('הדף נפתח בצורה שלא מאפשרת בלוטות׳ (' + location.protocol + '). פתח אותו מחדש דרך שורת הכתובת של Chrome.');
   $('env').innerHTML = msgs.map(m => `<div class="err">${m}</div>`).join('');
 })();
-try { const s = JSON.parse(localStorage.getItem('niimPrint') || '{}'); if (s.v !== 2) { delete s.mode; delete s.real; } /* v2: grey + as-printed became the defaults */ for (const k of ['dens', 'mode', 'bri', 'con']) if (s[k] != null) $(k).value = s[k]; $('rot').checked = !!s.rot; if (s.real != null) $('real').checked = !!s.real; } catch (e) {}
-const keep = () => { try { localStorage.setItem('niimPrint', JSON.stringify({ v: 2, dens: $('dens').value, mode: $('mode').value, bri: $('bri').value, con: $('con').value, rot: $('rot').checked, real: $('real').checked })); } catch (e) {} };
+try { const s = JSON.parse(localStorage.getItem('niimPrint') || '{}'); if (s.v !== 3) { delete s.mode; delete s.real; } /* v3: automatic became the default */ for (const k of ['dens', 'mode', 'tone', 'bri', 'con']) if (s[k] != null) $(k).value = s[k]; $('rot').checked = !!s.rot; if (s.real != null) $('real').checked = !!s.real; } catch (e) {}
+const keep = () => { try { localStorage.setItem('niimPrint', JSON.stringify({ v: 3, tone: $('tone').value, dens: $('dens').value, mode: $('mode').value, bri: $('bri').value, con: $('con').value, rot: $('rot').checked, real: $('real').checked })); } catch (e) {} };
 for (const k of ['dens', 'rot']) $(k).addEventListener('change', keep);
-let pvT; for (const k of ['mode', 'bri', 'con', 'real']) $(k).addEventListener('input', () => { keep(); clearTimeout(pvT); pvT = setTimeout(preview, 120); });
+let pvT; for (const k of ['mode', 'tone', 'bri', 'con', 'real']) $(k).addEventListener('input', () => { keep(); clearTimeout(pvT); pvT = setTimeout(preview, 120); });
 
 /* ---- decode "PROMOLBL1:" payload ---- */
 async function inflate(b64) {
@@ -96,7 +102,22 @@ async function inflate(b64) {
   return new Uint8Array(await new Response(s).arrayBuffer());
 }
 async function decode(text) {
-  const t = text.trim(), i2 = t.indexOf('PROMOLBL2:'), i = t.indexOf('PROMOLBL1:');
+  const t = text.trim(), i3 = t.indexOf('PROMOLBL3:'), i2 = t.indexOf('PROMOLBL2:'), i = t.indexOf('PROMOLBL1:');
+  if (i3 >= 0) {
+    /* v3: the text as clean black/white at 3× and the product photo by itself in colour; both meet at the printer's own dots */
+    const js = JSON.parse(new TextDecoder().decode(await inflate(t.slice(i3 + 10).split(/\s/)[0]))), out = [];
+    for (const l of js.labels) {
+      const w = Math.min(4000, +l.w), hh = Math.min(4000, +l.h), rb = Math.ceil(w / 8), bits = await inflate(l.t), tx = document.createElement('canvas'); tx.width = w; tx.height = hh;
+      for (let i = rb; i < bits.length; i++) bits[i] ^= bits[i - rb];
+      const x = tx.getContext('2d', { willReadFrequently: true }), id = x.createImageData(w, hh), d = id.data;
+      for (let y = 0; y < hh; y++) for (let q = 0; q < w; q++) { const p = (y * w + q) * 4; d[p] = d[p + 1] = d[p + 2] = bits[y * rb + (q >> 3)] & (0x80 >> (q & 7)) ? 0 : 255; d[p + 3] = 255; }
+      x.putImageData(id, 0, 0);
+      let pic = null;
+      if (l.pic) { const im = await createImageBitmap(new Blob([Uint8Array.from(atob(l.pic), c => c.charCodeAt(0))], { type: l.type === 'image/webp' ? 'image/webp' : 'image/jpeg' })); pic = document.createElement('canvas'); pic.width = im.width; pic.height = im.height; const y = pic.getContext('2d', { willReadFrequently: true }); y.fillStyle = '#fff'; y.fillRect(0, 0, im.width, im.height); y.drawImage(im, 0, 0); }
+      out.push({ name: String(l.name || 'מדבקה'), n: l.n || 1, src: tx, pic, ph: pic && Array.isArray(l.ph) && l.ph.length === 4 ? l.ph.map(Number) : null, b: +l.b || 0, v3: true, c: document.createElement('canvas') });
+    }
+    return out;
+  }
   if (i2 >= 0) {
     /* v2: sharp greyscale picture of the label, drawn here at the exact resolution of the connected printer */
     const js = JSON.parse(new TextDecoder().decode(await inflate(t.slice(i2 + 10).split(/\s/)[0]))), out = [];
@@ -123,12 +144,73 @@ async function decode(text) {
   return out;
 }
 /* ---- picture quality ---- */
-const DPMM = 25.4, model = () => client ? client.getModelMetadata() : null, dpi = () => (model() || {}).dpi || ($('mode').value === 'gray' ? 300 : 203);
+const DPMM = 25.4, model = () => client ? client.getModelMetadata() : null, dpi = () => (model() || {}).dpi || seen.dpi || 203;
+/* the last printer that was connected, so the preview is right before connecting */
+let seen = {}; try { seen = JSON.parse(localStorage.getItem('niimSeen') || '{}') || {}; } catch (e) {}
 const taskName = () => client ? client.getPrintTaskType() || 'B21_V1' : 'B21_V1';
-const canGray = () => (L.printTasksCapabilities[taskName()] || []).includes(L.PrintTaskCapability.SupportGrayscale);
-function modeNow() { const m = $('mode').value; if (m === 'auto') return canGray() ? 'gray' : 'soft'; return m === 'gray' && client && !canGray() ? 'soft' : m; }
+const canGray = () => client ? (L.printTasksCapabilities[taskName()] || []).includes(L.PrintTaskCapability.SupportGrayscale) : !!seen.gray;
+function modeNow() { const m = $('mode').value; if (m === 'auto') return canGray() ? 'gray' : 'sharp'; return m === 'gray' && !canGray() ? 'sharp' : m; }
+/* product photo at the printer's own dots. mode gray: 16 levels; soft/sharp: black dots only. Returns 0..255 per dot */
+function shrink(src, W, H, x0 = 0, y0 = 0, w0 = src.width, h0 = src.height) {
+  /* exact area average: every printer dot is the mean of the source pixels it covers */
+  const d = src.getContext('2d', { willReadFrequently: true }).getImageData(x0, y0, w0, h0).data, T = new Float32Array(W * h0 * 3), O = new Float32Array(W * H * 3);
+  const run = (n, m) => { const r = [], k = n / m; for (let i = 0; i < m; i++) { const a = i * k, b = Math.min(n, a + k), l = []; for (let j = Math.floor(a); j < b - 1e-6; j++) l.push([j, (Math.min(j + 1, b) - Math.max(j, a)) / (b - a)]); r.push(l); } return r; };
+  const X = run(w0, W), Y = run(h0, H);
+  for (let y = 0; y < h0; y++) for (let x = 0; x < W; x++) for (const [j, k] of X[x]) for (let c = 0; c < 3; c++) T[(y * W + x) * 3 + c] += d[(y * w0 + j) * 4 + c] * k;
+  for (let y = 0; y < H; y++) for (const [j, k] of Y[y]) for (let i = 0; i < W * 3; i++) O[y * W * 3 + i] += T[j * W * 3 + i] * k;
+  return O;
+}
+function blur(g, W, H, r) {
+  const pass = (s, n, m, a, b) => { const o = new Float32Array(s.length); for (let j = 0; j < m; j++) { let t = 0, c = 0; for (let i = 0; i <= r && i < n; i++) { t += s[j * b + i * a]; c++; } for (let i = 0; i < n; i++) { o[j * b + i * a] = t / c; const p = i + r + 1, q = i - r; if (p < n) { t += s[j * b + p * a]; c++; } if (q >= 0) { t -= s[j * b + q * a]; c--; } } } return o; };
+  return pass(pass(g, W, H, 1, W), H, W, W, 1);
+}
+function photoDots(rgb, W, H, mode, { bri = 0, con = 0, tone = 1 } = {}) {
+  const n = W * H, g = new Float32Array(n), bg = new Uint8Array(n);
+  /* red counts more than in plain luminance: black print on red packaging stays readable */
+  for (let i = 0; i < n; i++) g[i] = rgb[i * 3] * .48 + rgb[i * 3 + 1] * .42 + rgb[i * 3 + 2] * .1;
+  /* white around the product (reached from the frame, not through narrow gaps) stays clean paper */
+  const R = Math.round(W / 40), wh = g.map(x => x > 247 ? 1 : 0), core = blur(wh, W, H, R), st = [], go = i => { if (!bg[i] && core[i] > .999) { bg[i] = 1; st.push(i); } };
+  for (let q = 0; q < W; q++) { go(q); go(n - 1 - q); } for (let y = 0; y < H; y++) { go(y * W); go(y * W + W - 1); }
+  while (st.length) { const i = st.pop(), q = i % W; if (q) go(i - 1); if (q < W - 1) go(i + 1); if (i >= W) go(i - W); if (i < n - W) go(i + W); }
+  const near = blur(Float32Array.from(bg), W, H, R); for (let i = 0; i < n; i++) if (wh[i] && near[i] > 0) bg[i] = 1;
+  const h = new Uint32Array(256); let cnt = 0; for (let i = 0; i < n; i++) if (!bg[i]) { h[g[i] | 0]++; cnt++; }
+  if (!cnt) return g.fill(255);
+  let lo = 0, hi = 255, a = 0; while (lo < 110 && (a += h[lo]) < cnt * .01) lo++; a = 0; while (hi > 150 && (a += h[hi]) < cnt * .01) hi--;
+  let v = g.map((x, i) => bg[i] ? 255 : Math.min(255, Math.max(0, (x - lo) * 255 / (hi - lo))));
+  const bit = mode !== 'gray', big = blur(blur(v, W, H, Math.round(W / 22)), W, H, Math.round(W / 22));
+  v = v.map((x, i) => bg[i] ? 255 : Math.min(255, Math.max(0, x + (x - big[i]) * .35)));
+  const fine = blur(v, W, H, 1), am = !bit ? .8 : mode === 'soft' ? 1.1 : 2, gam = (bit ? .74 : .9) * tone, k = 1 + con / 100;
+  const o = v.map((x, i) => { if (bg[i]) return 255; const s = Math.min(255, Math.max(0, x + (x - fine[i]) * am)); return Math.min(255, Math.max(0, (255 * Math.pow(s / 255, gam) - 128) * k + 128 + bri)); });
+  /* light products on white paper get a one-dot outline */
+  for (let i = 0; i < n; i++) if (!bg[i] && !wh[i]) { const q = i % W; if (((q && bg[i - 1]) || (q < W - 1 && bg[i + 1]) || (i >= W && bg[i - W]) || (i < n - W && bg[i + W])) && o[i] > 90) o[i] = bit ? 0 : 90; }
+  if (!bit) return o.map(x => Math.round(x / 17) * 17);
+  /* error diffusion that follows edges: the threshold moves with local detail, so small print on the pack stays whole */
+  const K = (mode === 'soft' ? [[1, 0, 8], [2, 0, 4], [-2, 1, 2], [-1, 1, 4], [0, 1, 8], [1, 1, 4], [2, 1, 2], [-2, 2, 1], [-1, 2, 2], [0, 2, 4], [1, 2, 2], [2, 2, 1]].map(t => [t[0], t[1], t[2] / 42]) : [[1, 0, 7 / 16], [-1, 1, 3 / 16], [0, 1, 5 / 16], [1, 1, 1 / 16]]), m = blur(o, W, H, 1), e = Float32Array.from(o), T = mode === 'soft' ? .9 : 1.6;
+  for (let y = 0; y < H; y++) { const s = y & 1 ? -1 : 1; for (let t = 0; t < W; t++) { const q = s > 0 ? t : W - 1 - t, i = y * W + q; if (bg[i]) { e[i] = 255; continue; }
+    const z = e[i], r = o[i] > 250 ? 255 : o[i] < 6 ? 0 : z < 128 - (o[i] - m[i]) * T ? 0 : 255, er = Math.max(-160, Math.min(160, z - r)); e[i] = r;
+    for (const [dx, dy, w] of K) { const Q = q + dx * s, Y = y + dy; if (Q >= 0 && Q < W && Y < H && !bg[Y * W + Q]) e[Y * W + Q] += er * w; } } }
+  return e;
+}
+const labelW = d => Math.round(80 / DPMM * d / 8) * 8, labelH = d => Math.round(48 / DPMM * d / 8) * 8;
+function photoAt(l, d, mode, tone) { const K = labelW(d) / 640, w = Math.round(l.ph[2] * 640 * K), h = Math.round(l.ph[3] * 384 * K), key = w + 'x' + h; if (l.pk !== key) { l.pk = key; l.pd = shrink(l.pic, w, h); } return { w, h, X: Math.round(l.ph[0] * 640 * K), Y: Math.round(l.ph[1] * 384 * K), g: photoDots(l.pd, w, h, mode, { bri: +$('bri').value + l.b, con: +$('con').value, tone }) }; }
+function render3(l, d, mode) {
+  const W = labelW(d), H = labelH(d), c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true }), D = x.createImageData(W, H), p = D.data;
+  if (l.tk !== W) { l.tk = W; l.td = shrink(l.src, W, H); }
+  const put = (i, v) => { p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = v; p[i * 4 + 3] = 255; };
+  for (let i = 0; i < W * H; i++) put(i, l.td[i * 3] < 134 ? 0 : 255);
+  if (l.pic && l.ph) { const o = photoAt(l, d, mode, +$('tone').value); for (let y = 0; y < o.h; y++) for (let q = 0; q < o.w; q++) { const i = (y + o.Y) * W + q + o.X; if (q + o.X < W && y + o.Y < H && p[i * 4]) put(i, o.g[y * o.w + q]); } }
+  x.putImageData(D, 0, 0); return c;
+}
+/* one label with the same photo in four settings, in real dots: print it, look, press the best number */
+const CMP = () => canGray() ? [['gray', 1], ['gray', .75], ['gray', 1.35], ['sharp', 1]] : [['sharp', 1], ['sharp', .75], ['sharp', 1.35], ['soft', 1]];
+function compare(l, d) {
+  const W = labelW(d), H = labelH(d), K = W / 640, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true }); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.fillStyle = '#000'; x.textAlign = 'center';
+  CMP().forEach(([m, t], j) => { const o = photoAt(l, d, m, t), cw = Math.min(o.w, Math.round(150 * K)), x0 = (o.w - cw) >> 1, D = x.createImageData(cw, o.h); for (let y = 0; y < o.h; y++) for (let q = 0; q < cw; q++) { const v = o.g[y * o.w + q + x0], i = (y * cw + q) * 4; D.data[i] = D.data[i + 1] = D.data[i + 2] = v; D.data[i + 3] = 255; } x.putImageData(D, Math.round((j * 160 + 5) * K), Math.round(36 * K)); x.font = `900 ${Math.round(30 * K)}px Arial,sans-serif`; x.fillText(String(j + 1), Math.round((j * 160 + 80) * K), Math.round(29 * K)); });
+  const D = x.getImageData(0, 0, W, Math.round(35 * K)), v = D.data; for (let i = 0; i < v.length; i += 4) v[i] = v[i + 1] = v[i + 2] = v[i] < 134 ? 0 : 255; x.putImageData(D, 0, 0); return c;
+}
 /* label in the printer's own dots. mode gray: 16 levels; soft/sharp: black dots only */
 function renderAt(l, d, mode) {
+  if (l.v3) return render3(l, d, mode);
   const W = Math.round(80 / DPMM * d / 8) * 8, H = Math.round(48 / DPMM * d / 8) * 8, c = document.createElement('canvas'); c.width = W; c.height = H;
   let src = l.src; while (src.width > W * 2.2) { const q = document.createElement('canvas'); q.width = src.width >> 1; q.height = src.height >> 1; const y = q.getContext('2d'); y.imageSmoothingQuality = 'high'; y.drawImage(src, 0, 0, q.width, q.height); src = q; }
   const x = c.getContext('2d', { willReadFrequently: true }); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, W, H);
@@ -164,6 +246,7 @@ function show() {
   });
   if (!labels.length) $('list').innerHTML = '<small>עדיין אין מדבקות. בלוח לוחצים "הדפסה ב-Niimbot" וחוזרים לכאן.</small>';
   preview();
+  $('cmp').hidden = !labels.some(l => l.v3 && l.pic);
   $('bprint').disabled = !labels.length;
   $('bprint').textContent = labels.length > 1 ? `הדפס ${labels.length} מדבקות` : 'הדפס';
 }
@@ -178,7 +261,7 @@ $('bpaste').addEventListener('click', async () => {
   catch (e) { $('out').textContent = 'אין גישה ללוח — פתח "הדבקה ידנית" והדבק בתיבה.'; document.querySelector('details').open = true; }
 });
 /* labels arriving in the address (#PROMOLBL1:...) from the editor's print button */
-function fromHash() { const t = decodeURIComponent(location.hash.slice(1)); if (/^PROMOLBL[12]:/.test(t)) load(t, true); }
+function fromHash() { const t = decodeURIComponent(location.hash.slice(1)); if (/^PROMOLBL[123]:/.test(t)) load(t, true); }
 addEventListener('hashchange', fromHash); fromHash();
 /* opened without a label in the link: bring back the last one from the past 12 hours */
 if (!/^PROMOLBL/.test(location.hash.slice(1))) try { const o = JSON.parse(localStorage.getItem('niimLast') || 'null'); if (o && Date.now() - o.at < 432e5) load(o.t, false); } catch (e) {}
@@ -186,12 +269,12 @@ const stamp = t => +(t.trim().split(/\s+/)[1] || 0);
 /* coming back to this tab: pick up the label the board has just copied */
 async function pick() {
   if (busy || document.hidden || !document.hasFocus()) return;
-  try { const t = await navigator.clipboard.readText(); if (/PROMOLBL[12]:/.test(t) && t.trim() !== lastText && !(stamp(t) && stamp(t) < stamp(lastText)) && !(!stamp(t) && stamp(lastText))) await load(t, true); } catch (e) {}
+  try { const t = await navigator.clipboard.readText(); if (/PROMOLBL[123]:/.test(t) && t.trim() !== lastText && !(stamp(t) && stamp(t) < stamp(lastText)) && !(!stamp(t) && stamp(lastText))) await load(t, true); } catch (e) {}
 }
 addEventListener('focus', () => setTimeout(pick, 150));
 setTimeout(pick, 600);
 document.addEventListener('visibilitychange', () => setTimeout(pick, 250));
-$('ta').addEventListener('input', () => { if (/PROMOLBL[12]:/.test($('ta').value)) load($('ta').value); });
+$('ta').addEventListener('input', () => { if (/PROMOLBL[123]:/.test($('ta').value)) load($('ta').value); });
 $('file').addEventListener('change', async () => {
   const f = $('file').files[0]; if (!f) return;
   const im = await createImageBitmap(f), c = document.createElement('canvas');
@@ -212,11 +295,11 @@ async function connect() {
   const c = new L.NiimbotBluetoothClient();
   c.on && c.on('disconnect', () => { client = null; setSt('מדפסת לא מחוברת'); });
   await c.connect(); client = c;
-  const m = c.getModelMetadata(); setSt(`מחובר: ${m ? m.model.replace('_', ' ') : 'Niimbot'} · ${dpi()} dpi · ${canGray() ? '16 גווני אפור' : 'שחור-לבן, אפור בנקודות'}`, true); preview();
+  const m = c.getModelMetadata(); if (m) { seen = { dpi: m.dpi, gray: canGray() }; try { localStorage.setItem('niimSeen', JSON.stringify(seen)); } catch (e) {} } setSt(`מחובר: ${m ? m.model.replace('_', ' ') : 'Niimbot'} · ${dpi()} dpi · ${canGray() ? '16 גווני אפור' : 'שחור-לבן, אפור בנקודות'}`, true); preview();
 }
 function prep(l) {
-  const m = model(), head = m && m.printheadPixels || 384, mode = l.src ? modeNow() : 'sharp';
-  let src = l.src ? renderAt(l, dpi(), mode) : l.c;
+  const m = model(), head = m && m.printheadPixels || 384, mode = l.cmp ? (canGray() ? 'gray' : 'sharp') : l.src ? modeNow() : 'sharp';
+  let src = l.cmp ? compare(l.cmp, dpi()) : l.src ? renderAt(l, dpi(), mode) : l.c;
   if ($('rot').checked) { const r = document.createElement('canvas'); r.width = src.width; r.height = src.height; const x = r.getContext('2d'); x.translate(src.width, src.height); x.rotate(Math.PI); x.drawImage(src, 0, 0); src = r; }
   // label is landscape (80 mm across, 50 mm down); the 50 mm side goes across the printhead
   if (src.height > head) { const r = document.createElement('canvas'); const k = head / src.height; r.width = Math.round(src.width * k); r.height = head; r.getContext('2d').drawImage(src, 0, 0, r.width, r.height); src = r; }
@@ -230,6 +313,13 @@ async function printOne(l, n) {
   finally { try { await task.printEnd(); } catch (e) {} }
 }
 $('bconn').addEventListener('click', async () => { try { await connect(); } catch (e) { setSt('לא התחבר: ' + (e.message || e)); } });
+$('pickn').addEventListener('click', e => { const j = +e.target.textContent - 1; if (e.target.tagName !== 'BUTTON') return; const [m, t] = CMP()[j]; $('mode').value = m; $('tone').value = String(t); $('bri').value = 0; $('con').value = 0; keep(); preview(); $('out').textContent = `נבחרה הגדרה ${j + 1}. מעכשיו מדפיסים איתה.`; });
+$('bcmp').addEventListener('click', async () => {
+  const l = labels.find(l => l.v3 && l.pic); if (busy || !l) return; busy = true; $('bcmp').disabled = true;
+  try { if (!client) await connect(); $('out').textContent = 'מדפיס מדבקת השוואה…'; await printOne({ cmp: l }, 1); $('out').textContent = 'איזה מספר יצא הכי טוב? ללחוץ עליו.'; }
+  catch (e) { $('out').textContent = /cancel|chosen/i.test(e.message || '') ? 'לא נבחרה מדפסת' : 'ההדפסה נכשלה: ' + (e.message || e); }
+  busy = false; $('bcmp').disabled = false;
+});
 $('bprint').addEventListener('click', async () => {
   if (busy) return; busy = true;
   $('bprint').disabled = true;
